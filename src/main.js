@@ -1,0 +1,109 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'orbit';
+import { build } from './doll.js';
+import { Soft } from './soft.js';
+import { face, sole } from './stitch.js';
+import { MeshoptSimplifier } from 'simplifier';
+import { U, litMat, warpMat, depthMat, pickMat, furMat, wispMat, floorMat, mixMat, outMat } from './material.js';
+const Q = new URLSearchParams(location.search), $ = (s) => document.querySelector(s), still = Q.has('still');
+await new Promise((r) => setTimeout(r, 30));
+const t0 = performance.now(), canvas = $('#c'), renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }), gl = renderer.getContext();
+if (!gl.getExtension('OES_texture_float_linear') || !gl.getExtension('EXT_color_buffer_float')) { $('#wait').textContent = '這台裝置的顯示卡不支援需要的功能'; throw new Error('float textures'); }
+renderer.autoClear = false; renderer.info.autoReset = false; renderer.setPixelRatio(1);
+// ── 模型資料：所有零件的頂點排進同一張貼圖 ──
+const { list, dist } = build(), tm = { shape: performance.now() - t0 }; let total = 0; for (const q of list) { q.base = total; total += q.mesh.p.length / 3; }
+const W = 512, HH = Math.ceil(total / W), ftex = (a, w = W, h = HH) => { const t = new THREE.DataTexture(a, w, h, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
+const aP = new Float32Array(W * HH * 4), aN = new Float32Array(W * HH * 4), aNap = new Float32Array(W * HH * 4), nap0 = new Float32Array(W * HH * 4), owner = new Uint8Array(total);
+list.forEach((q, id) => { const { p, n, ao } = q.mesh; for (let i = 0; i < p.length / 3; i++) { const k = (q.base + i) * 4; owner[q.base + i] = id; for (let c = 0; c < 3; c++) { aP[k + c] = p[i * 3 + c]; aN[k + c] = n[i * 3 + c]; } aP[k + 3] = ao[i];
+  // 預設順向：往下、略帶雜亂
+  const [x, y, z] = [aP[k], aP[k + 1], aP[k + 2]], nx = aN[k], ny = aN[k + 1], nz = aN[k + 2], a = Math.sin(x * 1.9 + y * 1.1) + Math.sin(z * 2.3 - y * 1.7), v = [0.1 * a, -0.3 + 0.07 * Math.sin(y * 2.7 + z), 0.1 * Math.sin(x * 2.1 - z * 1.3)], d = v[0] * nx + v[1] * ny + v[2] * nz; nap0[k] = v[0] - nx * d; nap0[k + 1] = v[1] - ny * d; nap0[k + 2] = v[2] - nz * d; } });
+aNap.set(nap0); const tNap = ftex(aNap); U.uNap.value = tNap;
+const soft = new Soft(list, dist); tm.soft = performance.now() - t0; const warpRT = new THREE.WebGLRenderTarget(W, HH, { count: 2, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }), warp = warpMat(ftex(aP), ftex(aN), soft);
+const D3 = new THREE.Data3DTexture(soft.tex, ...soft.n); D3.format = THREE.RGBAFormat; D3.type = THREE.FloatType; D3.minFilter = D3.magFilter = THREE.LinearFilter; D3.unpackAlignment = 1; warp.uniforms.uD.value = D3; U.uP.value = warpRT.textures[0]; U.uNrm.value = warpRT.textures[1];
+const litRT = new THREE.WebGLRenderTarget(W, HH, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }), lit = litMat(); U.uLit.value = litRT.texture;
+const quadS = new THREE.Scene(), quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3))); quad.frustumCulled = false; quadS.add(quad); const flatCam = new THREE.Camera(), blit = (m, rt) => { quad.material = m; renderer.setRenderTarget(rt); renderer.render(quadS, flatCam); };
+// ── 場景 ──
+const scene = new THREE.Scene(), sShadow = new THREE.Scene(), sPick = new THREE.Scene(), decals = { face: face(), sole: sole() }, furs = [];
+const mesh = (g, m, s) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.matrixAutoUpdate = false; s.add(o); return o; };
+await MeshoptSimplifier.ready; let tris = 0;
+list.forEach((q, id) => { const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(q.mesh.p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(q.mesh.n, 3)); g.setAttribute('seam', new THREE.BufferAttribute(q.mesh.seam, 2)); g.setIndex(new THREE.BufferAttribute(q.mesh.ix, 1));
+  const { p, ix } = q.mesh, low = MeshoptSimplifier.simplify(ix, p, 3, Math.floor(ix.length * (q.seamType === 2 ? 0.3 : 0.2) / 3) * 3, 0.014 / MeshoptSimplifier.getScale(p, 3), [])[0]; tris += low.length / 3; const lg = new THREE.BufferGeometry(); lg.attributes = g.attributes; lg.setIndex(new THREE.BufferAttribute(low, 1));
+  const ig = new THREE.InstancedBufferGeometry(); ig.index = lg.index; ig.attributes = g.attributes; ig.instanceCount = q.fab.layers; const n = { value: q.fab.layers }; furs.push({ ig, n, q }); mesh(g, furMat(q, n, decals[q.decal], true), scene); if (q.fab.layers > 2) mesh(ig, furMat(q, n, decals[q.decal]), scene).renderOrder = 2; mesh(lg, depthMat(q.base, q.fab.len * 0.45), sShadow); mesh(g, pickMat(q.base, id + 1, q.fab.len * 0.6), sPick); });
+let wisps; { // 細毛
+  const N = 26000, g = new THREE.InstancedBufferGeometry(), P = [], I = [], A = new Float32Array(N * 4), B = new Float32Array(N * 4), c = new THREE.Color(), S = 5; for (let i = 0; i <= S; i++) P.push(-1, i / S, 0, 1, i / S, 0); for (let i = 0; i < S; i++) I.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  let s = 11; const R = () => (s = (s * 48271) % 2147483647) / 2147483647; for (let i = 0; i < N; i++) { let v; do v = Math.floor(R() * total); while (list[owner[v]].fab.len < 0.1 || (list[owner[v]].decal === 'face' && aN[v * 4 + 2] > -0.1)); A.set([v, R(), list[owner[v]].fab.len * (1.0 + 0.9 * R() ** 3), R() - 0.5], i * 4); c.set(list[owner[v]].color); B.set([c.r, c.g, c.b, 0.3 + R()], i * 4); }
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('iA', new THREE.InstancedBufferAttribute(A, 4)); g.setAttribute('iB', new THREE.InstancedBufferAttribute(B, 4)); g.setIndex(I); g.instanceCount = N; mesh(g, wispMat(), scene).renderOrder = 3; wisps = g; }
+mesh(new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2), floorMat(), scene).renderOrder = 1;
+const cam = new THREE.PerspectiveCamera(24, 1, 5, 900), orbit = new OrbitControls(cam, canvas); cam.position.set(5, 15, 62); orbit.target.set(0, 9.6, 0); orbit.enableDamping = true; orbit.dampingFactor = 0.09; orbit.minDistance = 7; orbit.maxDistance = 110; orbit.maxPolarAngle = 1.55; orbit.enablePan = false; orbit.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
+// ── 光 ──
+const LOOK = {
+  soft: { L: [-0.42, 0.74, 0.58], key: ['#fff2e4', 1.55], fill: ['#dfe8ff', 0.34], rim: ['#ffffff', 0.35], sky: ['#f4f3ff', 0.62], gnd: ['#e9d9cf', 0.4], bg: ['#d9d2cb', 1], s: 1.25 },
+  side: { L: [-0.86, 0.42, 0.3], key: ['#ffe3c4', 2.25], fill: ['#b9ccff', 0.14], rim: ['#cfdcff', 0.4], sky: ['#cdd6f2', 0.26], gnd: ['#c9b2a4', 0.2], bg: ['#a89f99', 0.62], s: 0.75 },
+  back: { L: [0.4, 0.62, -0.68], key: ['#ffe9cf', 2.5], fill: ['#ffe8dc', 0.5], rim: ['#ffd9b0', 1.1], sky: ['#d9dcf5', 0.4], gnd: ['#e2c9b8', 0.36], bg: ['#b7aca6', 0.8], s: 0.9 },
+};
+const setLook = (n) => { const l = LOOK[n]; U.uL.value.set(...l.L).normalize(); for (const [u, k] of [['uKey', 'key'], ['uFill', 'fill'], ['uRim', 'rim'], ['uSky', 'sky'], ['uGnd', 'gnd'], ['uBg', 'bg']]) U[u].value.set(l[k][0]).multiplyScalar(l[k][1]); U.uSoft.value = l.s; U.uRimD.value.set(n === 'back' ? -0.6 : 0.5, 0.5, -0.75).normalize(); dirty(); };
+const shRT = new THREE.WebGLRenderTarget(2048, 2048); shRT.depthTexture = new THREE.DepthTexture(2048, 2048, THREE.FloatType); shRT.depthTexture.minFilter = shRT.depthTexture.magFilter = THREE.NearestFilter; U.uSh.value = shRT.depthTexture; const shCam = new THREE.OrthographicCamera(-17, 17, 17, -17, 1, 101), bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+const BALL = [[0, 13, 0, 4.9], [0, 5, -0.4, 2.7], [0, 1.6, 0, 2.6], [-3.05, 2.3, 5, 2.05], [3.05, 2.3, 5, 2.05], [-2.3, 2, 2.4, 1.6], [2.3, 2, 2.4, 1.6], [-6, 4.9, 0.8, 1.3], [6, 4.9, 0.8, 1.3], [0, 9, -3, 3], [-2.2, 1.6, -0.6, 1.8], [2.2, 1.6, -0.6, 1.8]];
+// ── 畫面緩衝 ──
+let rtA, rtS, rtH, rtM, w = 0, h = 0, scale = 0.8, forced = 0, acc = 0, hot = 0; const ACC = 80, mix = mixMat(), out = outMat();
+function resize() { const dpr = Math.min(devicePixelRatio, 2) * (forced || 1); renderer.setSize(innerWidth, innerHeight, true); w = Math.max(2, Math.round(innerWidth * dpr)); h = Math.max(2, Math.round(innerHeight * dpr)); canvas.width = w; canvas.height = h; renderer.setViewport(0, 0, w, h); canvas.style.width = '100%'; canvas.style.height = '100%'; for (const r of [rtA, rtS, rtH, rtM]) r?.dispose(); rtM = new THREE.WebGLRenderTarget(Math.round(w * scale), Math.round(h * scale), { type: THREE.HalfFloatType, samples: 4, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); rtS = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 }); const o = { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }; rtA = new THREE.WebGLRenderTarget(w, h, o); rtH = new THREE.WebGLRenderTarget(w, h, o); cam.aspect = innerWidth / innerHeight; cam.fov = cam.aspect < 0.8 ? 24 / Math.max(cam.aspect / 0.8, 0.45) : 24; cam.updateProjectionMatrix(); U.uPx.value.set(2 * Math.tan(cam.fov * Math.PI / 360) / h, 0); acc = 0; }
+function dirty() { acc = 0; } let moved = true;
+// ── 指頭與梳毛 ──
+const finger = { p: new THREE.Vector3(), d: new THREE.Vector3(), v: new THREE.Vector3(), to: new THREE.Vector3(), r: 1.2 }; let mode = 'grab', drag = null, stiff = 0.5, layerK = 0.6;
+const pickRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), pb = new Float32Array(4), pc = cam.clone();
+function pick(x, y) { pc.copy(cam); pc.setViewOffset(innerWidth, innerHeight, x, y, 1, 1); renderer.setRenderTarget(pickRT); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(sPick, pc); renderer.readRenderTargetPixels(pickRT, 0, 0, 1, 1, pb); if (pb[3] < 0.5) return null; const P = [pb[0], pb[1], pb[2]], q = list[Math.round(pb[3]) - 1]; let best = 1e9, bi = 0; const a = q.mesh.p; for (let i = 0; i < a.length; i += 3) { const d = (a[i] - P[0]) ** 2 + (a[i + 1] - P[1]) ** 2 + (a[i + 2] - P[2]) ** 2; if (d < best) { best = d; bi = i; } } const n = new THREE.Vector3().fromArray(q.mesh.n, bi); return { P, n, q, W: soft.world(P) ?? new THREE.Vector3(...P) }; }
+const ray = new THREE.Raycaster(), plane = new THREE.Plane(), onPlane = (x, y, o = new THREE.Vector3()) => { ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2), cam); return ray.ray.intersectPlane(plane, o); };
+function comb(P, dir, R = 1.35, k = 0.55) { const y = Math.sign(R); for (let i = 0; i < total; i++) { const a = i * 4, dx = aP[a] - P[0], dy = aP[a + 1] - P[1], dz = aP[a + 2] - P[2], d = dx * dx + dy * dy + dz * dz; if (d > R * R) continue; const f = k * (1 - d / (R * R)) * y, nx = aN[a], ny = aN[a + 1], nz = aN[a + 2], q = dir.x * nx + dir.y * ny + dir.z * nz; aNap[a] += ((dir.x - nx * q) * 0.86 - aNap[a]) * f; aNap[a + 1] += ((dir.y - ny * q) * 0.86 - aNap[a + 1]) * f; aNap[a + 2] += ((dir.z - nz * q) * 0.86 - aNap[a + 2]) * f; } tNap.needsUpdate = true; dirty(); }
+function down(x, y) { press = soft.lid = null; const H = pick(x, y); if (!H) return false; hint(); soft.wake(); finger.p.fromArray(H.P); const view = cam.getWorldDirection(new THREE.Vector3()); plane.setFromNormalAndCoplanarPoint(view, H.W); drag = { ...H, x, y, last: H.W.clone(), hit: H.P };
+  if (mode === 'grab') { const nodes = soft.near(H.P, 4).map(([i, k]) => [i, k, soft.x[i * 3] - H.W.x, soft.x[i * 3 + 1] - H.W.y, soft.x[i * 3 + 2] - H.W.z]); soft.grab = { nodes, to: H.W.clone() }; finger.r = 1.1; finger.to.copy(H.n).multiplyScalar(0.5); }
+  if (mode === 'poke') { finger.r = 1.25; finger.to.copy(H.n).multiplyScalar(-1.25 * (0.6 + stiff * 0.7)); const d = H.n.clone().applyMatrix3(soft.R).negate(); soft.push = { nodes: soft.near(H.P, 4.5), d, k: 4 + 3 * stiff }; }
+  if (mode === 'brush') { finger.r = 1.2; finger.to.copy(H.n).multiplyScalar(-0.14); } return true; }
+function move(x, y) { if (!drag) return; if (mode === 'grab') { const p = onPlane(x, y); if (p) { p.y = Math.max(0.6, Math.min(p.y, 34)); p.x = Math.max(-26, Math.min(26, p.x)); p.z = Math.max(-24, Math.min(24, p.z)); soft.grab.to.copy(p); } } else drag.next = [x, y]; }
+function up() { drag = null; soft.grab = soft.push = null; finger.to.set(0, 0, 0); }
+function dragTick() { if (!drag?.next) return; const [x, y] = drag.next; drag.next = null; const H = pick(x, y); if (!H) return; finger.p.fromArray(H.P);
+  if (mode === 'brush') { finger.to.copy(H.n).multiplyScalar(-0.14); const a = new THREE.Vector3(...drag.hit), d = new THREE.Vector3(...H.P).sub(a), l = d.length(); if (l > 0.06) { if (l < 6) for (let s = 0; s < l; s += 0.5) comb(a.clone().addScaledVector(d, s / l).toArray(), d.clone().normalize()); drag.hit = H.P; } }
+  if (mode === 'poke') { finger.to.copy(H.n).multiplyScalar(-1.25 * (0.6 + stiff * 0.7)); soft.push = { nodes: soft.near(H.P, 4.5), d: H.n.clone().applyMatrix3(soft.R).negate(), k: 4 + 3 * stiff }; } }
+canvas.addEventListener('pointerdown', (e) => { if (e.button === 0 && e.isPrimary && down(e.clientX, e.clientY)) { orbit.enabled = false; canvas.setPointerCapture(e.pointerId); e.stopImmediatePropagation(); canvas.style.cursor = 'grabbing'; } }, true);
+canvas.addEventListener('pointermove', (e) => { if (drag && e.isPrimary) move(e.clientX, e.clientY); }); for (const k of ['pointerup', 'pointercancel']) canvas.addEventListener(k, () => { if (drag) up(); orbit.enabled = true; canvas.style.cursor = ''; }); canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// ── 每幀 ──
+const Mv = new THREE.Vector3(); let idle = 0;
+let press = null; // 手掌往下壓：0.35 秒壓到一半、停一下、放開
+function physics(dt) { if (press) { press.t += dt; const k = press.t < 0.35 ? press.t / 0.35 : press.t < 0.75 ? 1 : 1 - (press.t - 0.75) / 0.22; if (k <= 0) press = soft.lid = null; else { const e = k * k * (3 - 2 * k); soft.lid = press.top * (1 - 0.45 * e); } } if (drag || press) soft.wake(); let on = soft.step(dt); const f = finger, k = 420 - 240 * stiff, c = 17 - 7 * stiff; for (let i = 0; i < 4; i++) { const g = dt / 4; f.v.addScaledVector(Mv.copy(f.to).sub(f.d), k * g).multiplyScalar(Math.exp(-c * g)); f.d.addScaledVector(f.v, g); } if (f.v.length() > 0.02 || f.d.distanceTo(f.to) > 0.004) on = true; else if (!drag) f.d.copy(f.to); if (on) moved = true; }
+function warpNow() { soft.field(); D3.needsUpdate = true; U.uRot.value.copy(soft.R); warp.uniforms.uT.value.set(...soft.t); warp.uniforms.uF.value.set(finger.p.x, finger.p.y, finger.p.z, finger.r); warp.uniforms.uFd.value.copy(finger.d); blit(warp, warpRT); BALL.forEach(([x, y, z, r], i) => { const p = soft.world([x, y, z]); if (p) U.uBall.value[i].set(p.x, Math.max(p.y, r * 0.5), p.z, r); }); }
+function shadowNow() { const c = new THREE.Vector3(...soft.t); shCam.position.copy(c).addScaledVector(U.uL.value, 50); shCam.up.set(0, 1, 0); shCam.lookAt(c); shCam.updateMatrixWorld(); U.uShM.value.copy(bias).multiply(shCam.projectionMatrix).multiply(shCam.matrixWorldInverse); renderer.setRenderTarget(shRT); renderer.clear(); renderer.render(sShadow, shCam); }
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; }; const jc = cam.clone(); let lens = 0.32;
+let shKey = '';
+function draw(fast) { // fast＝動作中：層數少、解析度低、不累積
+  layers(fast); if (moved) { warpNow(); acc = 0; } const key = U.uL.value.toArray().join(); if (moved || key !== shKey) { shadowNow(); shKey = key; } moved = false; U.uSeed.value = acc; blit(lit, litRT);
+  jc.copy(cam); if (acc > 0) { const a = halton(acc, 2) - 0.5, b = halton(acc, 3) - 0.5, r = Math.sqrt(halton(acc, 5)) * lens * Math.min(1.2, (cam.position.distanceTo(orbit.target) / 62) ** 1.4), t = halton(acc, 7) * 6.2832; Mv.set(Math.cos(t) * r, Math.sin(t) * r, 0).applyQuaternion(cam.quaternion); jc.position.add(Mv); jc.lookAt(orbit.target); jc.setViewOffset(w, h, a, b, w, h); jc.updateMatrixWorld(); }
+  U.uEye.value.copy(jc.position); const rt = fast ? rtM : rtS; U.uPx.value.x = 2 * Math.tan(cam.fov * Math.PI / 360) / rt.height; renderer.setRenderTarget(rt); renderer.setClearColor(U.uBg.value, 1); renderer.clear(); renderer.render(scene, jc);
+  if (fast) { acc = 0; out.uniforms.a.value = rtM.texture; } else { mix.uniforms.a.value = rtA.texture; mix.uniforms.b.value = rtS.texture; mix.uniforms.k.value = 1 / (acc + 1); blit(mix, rtH);[rtA, rtH] = [rtH, rtA]; acc++; out.uniforms.a.value = rtA.texture; }
+  out.uniforms.uAsp.value = w / h; out.uniforms.uE.value = 1.12; blit(out, null);
+}
+const camK = new Float64Array(16); let lastT = 0, slow = 0, fast = 0, fps = 0, flight = null;
+function frame(t) {
+  requestAnimationFrame(frame); const raw = (t - lastT) / 1000 || 0.016, dt = Math.min(0.05, raw); lastT = t; if (flight) { flight.t = Math.min(1, flight.t + dt / 0.9); const e = flight.t ** 2 * (3 - 2 * flight.t); cam.position.lerpVectors(flight.a, flight.b, e); orbit.target.lerpVectors(flight.c, flight.d, e); if (flight.t >= 1) flight = null; }
+  dragTick(); const T = Math.max(1, Math.min(3, Math.round(dt * 60))); for (let i = 0; i < T; i++) physics(1 / 60);
+  // 被拎起或摔遠時鏡頭慢慢跟
+  if (!flight && !drag && view === 'all') { const g = Mv.set(soft.t[0], 9.6 + Math.max(0, soft.t[1] - soft.c0[1]) * 0.6, soft.t[2] - soft.c0[2]).sub(orbit.target); if (g.length() > 0.6 && !soft.asleep) { g.multiplyScalar(1 - Math.exp(-dt * 2.5)); orbit.target.add(g); cam.position.add(g); } }
+  orbit.update(); cam.updateMatrixWorld(); let same = true; for (let i = 0; i < 16; i++) if (Math.abs(camK[i] - cam.matrixWorld.elements[i]) > 2e-4) same = false; if (!same) { camK.set(cam.matrixWorld.elements); acc = 0; }
+  const busy = moved || !same || drag || flight; if (busy) calm = 0; else calm++; if (!busy && acc >= ACC) return; const fast = calm < 4; draw(fast); $('#bar').style.width = `${Math.round(acc / ACC * 100)}%`;
+  // 動作中太慢：先降毛層數，再降解析度（靜止畫面不受影響）
+  if (fast && was && raw < 0.5) { fps = fps ? fps * 0.9 + 0.1 / raw : 1 / raw; if (raw > 0.036) slow++; else slow = Math.max(0, slow - 1); if (slow > 14) { slow = 0; if (layerK > 0.36) layerK -= 0.12; else if (scale > 0.5) { scale *= 0.86; resize(); } } } was = fast;
+}
+let calm = 0, was = false; function layers(fast) { for (const f of furs) { const n = Math.max(4, Math.round(f.q.fab.layers * (fast ? layerK : 1) * (0.75 + 0.25 * U.uLen.value))); f.n.value = n; f.ig.instanceCount = n - 1; } wisps.instanceCount = fast ? 8000 : 26000; }
+// ── 介面 ──
+let view = 'all'; const hint = () => $('#hint')?.classList.add('off');
+const VIEW = { all: [[5, 15, 62], [0, 9.6, 0]], face: [[2.5, 12.5, 29], [0, 11.6, 3]], eye: [[-1.5, 12.6, 15.5], [-2.3, 11.3, 4.2]], sole: [[-5, 5, 22], [-2.8, 2.6, 6]], cloth: [[3.5, 7.8, 19], [1.6, 6.1, 2.4]], back: [[-22, 18, -56], [0, 9.6, 0]] };
+const go = (n, now) => { view = n; const [b, d] = VIEW[n].map((v) => new THREE.Vector3(...v)); if (n !== 'all' && n !== 'back') { const o = b.clone().sub(d).applyMatrix3(soft.R), w = soft.world([d.x, d.y, Math.min(d.z, 5)]); if (w) d.copy(w); b.copy(d).add(o); b.y = Math.max(b.y, 1.2); } else for (const v of [b, d]) { v.x += soft.t[0] - soft.c0[0]; v.z += soft.t[2] - soft.c0[2]; } if (now) { cam.position.copy(b); orbit.target.copy(d); orbit.update(); dirty(); } else flight = { t: 0, a: cam.position.clone(), b, c: orbit.target.clone(), d }; };
+const group = (id, fn) => document.querySelectorAll(`#${id} button`).forEach((b) => b.addEventListener('click', () => { document.querySelectorAll(`#${id} button`).forEach((x) => x.setAttribute('aria-pressed', x === b)); fn(b.dataset.v); }));
+group('mode', (v) => { mode = v; $('#tip').textContent = { grab: '按住娃娃拖曳，可以捏起來拉、拎著晃', brush: '在娃娃身上來回撫摸，絨毛會倒向並留下痕跡', poke: '按住娃娃戳下去，放開會慢慢彈回' }[v]; }); group('light', setLook); group('view', (v) => go(v));
+const act = { drop() { up(); press = soft.lid = null; soft.reset(13, 1.1); finger.d.set(0, 0, 0); }, squash() { up(); soft.wake(); let top = 0; for (let i = 0; i < soft.count; i++) top = Math.max(top, soft.x[i * 3 + 1]); press = { t: 0, top }; }, sit() { up(); press = soft.lid = null; soft.reset(0.15, 0); if (view === 'all') go('all'); }, comb() { aNap.set(nap0); tNap.needsUpdate = true; dirty(); } };
+document.querySelectorAll('#act button').forEach((b) => b.addEventListener('click', () => { hint(); act[b.dataset.v](); }));
+$('#len').addEventListener('input', (e) => { U.uLen.value = +e.target.value; dirty(); }); $('#soft').addEventListener('input', (e) => { stiff = soft.soft = +e.target.value; soft.wake(); });
+$('#hide').addEventListener('click', () => { const o = document.body.classList.toggle('bare'); $('#hide').textContent = o ? '顯示選單' : '隱藏選單'; }); addEventListener('resize', resize); if (innerWidth <= 640) $('#hide').click(); if (matchMedia('(pointer: coarse)').matches) $('#hint').textContent = '捏住娃娃拉拉看；拖曳背景轉視角，兩指拉近';
+// ── 開始 ──
+forced = +Q.get('scale') || 0; setLook(Q.get('light') ?? 'soft'); resize(); go(Q.get('view') ?? 'all', true); for (let i = 0; i < 90; i++) soft.step(1 / 60); moved = true;
+tm.scene = performance.now() - t0; await renderer.compileAsync(scene, cam); tm.shader = performance.now() - t0; draw(); $('#wait').remove(); window.info = { parts: list.length, tris, verts: total, ms: Math.round(performance.now() - t0), nodes: soft.count, links: soft.cl.length, tm, skin: soft.sk.length };
+Object.assign(window, { soft, act, U, orbit, cam, finger, THREE, shoot(n = 24, fast) { orbit.update(); cam.updateMatrixWorld(); acc = 0; for (let i = 0; i < n; i++) draw(fast); gl.finish(); }, sim(n, f) { for (let i = 0; i < n; i++) { f?.(i); dragTick(); physics(1 / 60); } }, go, down, move, up, setMode: (m) => (mode = m), setLook, touch: () => (moved = true), stat: () => ({ fps: Math.round(fps), scale, layerK, acc, asleep: soft.asleep, speed: soft.speed, w, h }) });
+if (!still) requestAnimationFrame(frame); window.ready = true;

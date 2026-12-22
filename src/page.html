@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>絨毛娃娃模擬器</title><link rel="icon" href="data:,">
+<style>
+:root{--ink:#3a2f33;--sub:#75666b;--line:#3a2f3324;--card:#fffaf6e6;--on:#c4144e}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#d9d2cb;color:var(--ink);font:15px/1.5 "Noto Sans TC","Microsoft JhengHei UI","PingFang TC",system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#panel{position:fixed;left:16px;top:16px;width:232px;max-height:calc(100% - 32px);overflow:auto;background:var(--card);border-radius:14px;padding:14px 14px 12px}
+h1{font-size:17px;margin:0 0 2px}#tip{margin:0 0 10px;color:var(--sub);font-size:13px;min-height:39px}
+fieldset{border:0;margin:0 0 10px;padding:0}legend,label{font-size:13px;color:var(--sub);padding:0;margin-bottom:4px;display:block}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.row.two{grid-template-columns:1fr 1fr}
+button{font:inherit;font-size:14px;min-height:36px;border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--ink);cursor:pointer;padding:4px 6px}button:hover{border-color:var(--on)}button[aria-pressed=true]{background:var(--on);border-color:var(--on);color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid #4b6fd6;outline-offset:2px}input[type=range]{width:100%;accent-color:var(--on);margin:0 0 6px}
+#track{height:3px;background:var(--line);border-radius:2px;overflow:hidden}#bar{height:100%;width:0;background:var(--on)}#q{font-size:12px;color:var(--sub);margin:4px 0 0}
+#hide{position:fixed;right:16px;top:16px;background:var(--card)}.bare #panel{display:none}
+#hint{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#3a2f33d9;color:#fff;padding:8px 16px;border-radius:20px;font-size:14px;pointer-events:none;transition:opacity .4s;white-space:nowrap}#hint.off{opacity:0}
+#wait{position:fixed;inset:0;display:grid;place-items:center;background:#d9d2cb;font-size:16px;z-index:2}
+@media(max-width:640px){#panel{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:44%}#tip{min-height:0}#hint{bottom:auto;top:16px;left:16px;transform:none;white-space:normal;right:110px}}
+@media(prefers-reduced-motion:reduce){#hint{transition:none}}
+</style></head><body>
+<canvas id="c" aria-label="可以捏、撫摸和戳的絨毛娃娃"></canvas>
+<div id="panel"><h1>絨毛娃娃</h1><p id="tip">按住娃娃拖曳，可以捏起來拉、拎著晃</p>
+<fieldset id="mode"><legend>手的動作</legend><div class="row"><button data-v="grab" aria-pressed="true">捏拉</button><button data-v="brush" aria-pressed="false">撫毛</button><button data-v="poke" aria-pressed="false">戳</button></div></fieldset>
+<fieldset id="act"><legend>對娃娃做</legend><div class="row two"><button data-v="drop">往下丟</button><button data-v="squash">壓扁</button><button data-v="sit">坐好</button><button data-v="comb">把毛梳順</button></div></fieldset>
+<fieldset id="view"><legend>看哪裡</legend><div class="row"><button data-v="all" aria-pressed="true">全身</button><button data-v="face" aria-pressed="false">臉</button><button data-v="eye" aria-pressed="false">刺繡</button><button data-v="cloth" aria-pressed="false">外套</button><button data-v="sole" aria-pressed="false">鞋底</button><button data-v="back" aria-pressed="false">背面</button></div></fieldset>
+<fieldset id="light"><legend>燈光</legend><div class="row"><button data-v="soft" aria-pressed="true">柔光</button><button data-v="side" aria-pressed="false">側光</button><button data-v="back" aria-pressed="false">逆光</button></div></fieldset>
+<label for="len">毛長</label><input id="len" type="range" min="0.35" max="2.2" step="0.05" value="1"><label for="soft">棉花軟硬（右邊較軟）</label><input id="soft" type="range" min="0" max="1" step="0.05" value="0.5">
+<div id="track"><div id="bar"></div></div><p id="q">畫面靜止時會繼續變細緻</p></div>
+<button id="hide">隱藏選單</button><div id="hint">捏住娃娃拉拉看；拖曳背景可以轉視角，滾輪拉近</div><div id="wait">縫製娃娃中…</div>
+%SCRIPTS%</body></html>
