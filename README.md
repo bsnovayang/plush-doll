@@ -23,6 +23,12 @@ python src/build.py
 
 就會重新產生 `index.html`。
 
+如果改的是娃娃的形狀（`src/doll.js`、`src/geo.js`），要先用 Node.js 重新計算網格，再執行上面的指令：
+
+```
+node src/bake.mjs
+```
+
 ## 使用的套件
 
 [three.js](https://threejs.org) 與 [meshoptimizer](https://github.com/zeux/meshoptimizer)，都是 MIT 授權，授權條款在 `vendor/`。

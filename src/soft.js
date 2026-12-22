@@ -1,11 +1,10 @@
 // 棉花：把娃娃包在格子裡，格點用距離限制（壓縮軟、拉伸硬，像布包棉花）＋整體形狀記憶
 import * as THREE from 'three';
 export class Soft {
-  constructor(list, dist, h = 1.55) {
-    const o = this.o = [-8.6, -1.0, -6.6], n = this.n = [13, 16, 11]; this.h = h; const N = n[0] * n[1] * n[2], at = (i, j, k) => i + n[0] * (j + n[1] * k), used = new Uint8Array(N), cell = new Uint8Array(N);
-    const mark = (i, j, k) => { if (i < 0 || j < 0 || k < 0 || i > n[0] - 2 || j > n[1] - 2 || k > n[2] - 2) return; cell[at(i, j, k)] = 1; };
-    for (const q of list) for (let i = 0; i < q.mesh.p.length; i += 9) mark(...[0, 1, 2].map((c) => Math.floor((q.mesh.p[i + c] - o[c]) / h)));
-    for (let k = 0; k < n[2] - 1; k++) for (let j = 0; j < n[1] - 1; j++) for (let i = 0; i < n[0] - 1; i++) { if (dist(o[0] + (i + 0.5) * h, o[1] + (j + 0.5) * h, o[2] + (k + 0.5) * h) < 0) cell[at(i, j, k)] = 1; if (cell[at(i, j, k)]) for (let q = 0; q < 8; q++) used[at(i + (q & 1), j + (q >> 1 & 1), k + (q >> 2))] = 1; }
+  constructor({ o, n, h, cells, skin }) { // 格子與表面取樣點由 bake.mjs 依完整網格預先算好
+    this.o = o; this.n = n; this.h = h; const N = n[0] * n[1] * n[2], at = (i, j, k) => i + n[0] * (j + n[1] * k), used = new Uint8Array(N), cell = new Uint8Array(N);
+    for (const c of cells) cell[c] = 1;
+    for (let k = 0; k < n[2] - 1; k++) for (let j = 0; j < n[1] - 1; j++) for (let i = 0; i < n[0] - 1; i++) { if (cell[at(i, j, k)]) for (let q = 0; q < 8; q++) used[at(i + (q & 1), j + (q >> 1 & 1), k + (q >> 2))] = 1; }
     this.map = new Int32Array(N).fill(-1); const R = []; for (let k = 0; k < n[2]; k++) for (let j = 0; j < n[1]; j++) for (let i = 0; i < n[0]; i++) if (used[at(i, j, k)]) { this.map[at(i, j, k)] = R.length / 3; R.push(o[0] + i * h, o[1] + j * h, o[2] + k * h); }
     this.x0 = new Float32Array(R); this.count = R.length / 3; this.x = this.x0.slice(); this.p = this.x0.slice(); this.v = new Float32Array(R.length);
     const seen = new Set(), C = []; for (let k = 0; k < n[2] - 1; k++) for (let j = 0; j < n[1] - 1; j++) for (let i = 0; i < n[0] - 1; i++) if (cell[at(i, j, k)]) for (let a = 0; a < 8; a++) for (let b = a + 1; b < 8; b++) { const A = this.map[at(i + (a & 1), j + (a >> 1 & 1), k + (a >> 2))], B = this.map[at(i + (b & 1), j + (b >> 1 & 1), k + (b >> 2))], key = A < B ? A * 65536 + B : B * 65536 + A; if (!seen.has(key)) { seen.add(key); C.push([A, B, Math.hypot(R[A * 3] - R[B * 3], R[A * 3 + 1] - R[B * 3 + 1], R[A * 3 + 2] - R[B * 3 + 2])]); } }
@@ -14,7 +13,7 @@ export class Soft {
     // 軸向的邊：用來防止格子翻面
     const AX = []; for (const [A, B] of C) for (let c = 0; c < 3; c++) if (Math.abs(R[B * 3 + c] - R[A * 3 + c]) > h * 0.9 && [0, 1, 2].every((q) => q === c || Math.abs(R[B * 3 + q] - R[A * 3 + q]) < 0.01)) AX.push(R[B * 3 + c] > R[A * 3 + c] ? [A, B, c] : [B, A, c]); this.ax = Uint16Array.from(AX.flat());
     // 表面取樣點：和地板碰撞
-    const got = new Set(); this.sk = []; for (const q of list) for (let i = 0; i < q.mesh.p.length; i += 3) { const P = [...q.mesh.p.subarray(i, i + 3)], key = P.map((v) => Math.round(v / 1.35)).join(); if (got.has(key)) continue; got.add(key); const w = this.weights(P); if (w) this.sk.push(w); }
+    this.sk = []; for (let i = 0; i < skin.length; i += 3) { const w = this.weights([skin[i] / 1000, skin[i + 1] / 1000, skin[i + 2] / 1000]); if (w) this.sk.push(w); }
     // 屁股裡的沙包：著地時下半身較重，坐得穩
     this.gw = new Float32Array(this.count); let cz = 0.05; for (let it = 0; it < 40; it++) { let m = 0, z = 0; for (let i = 0; i < this.count; i++) { const w = this.gw[i] = Math.min(2.4, Math.max(0.25, 1.9 - this.x0[i * 3 + 1] * 0.12 + cz * this.x0[i * 3 + 2])); m += w; z += w * this.x0[i * 3 + 2]; } this.gz = z / m; cz += (1.5 - this.gz) * 0.06; if (it === 39) this.gw.forEach((v, i) => { this.gw[i] = v * this.count / m; }); } this.contact = 0; this.si = Uint16Array.from(this.sk.flatMap((k) => k.I)); this.sw = Float32Array.from(this.sk.flatMap((k) => k.W)); this.sq = Float32Array.from(this.sk, (k) => k.k); this.c0 = [0, 0, 0]; for (let i = 0; i < this.count; i++) for (let c = 0; c < 3; c++) this.c0[c] += this.x0[i * 3 + c] / this.count;
     this.q = new THREE.Quaternion(); this.R = new THREE.Matrix3(); this.t = this.c0.slice(); this.tex = new Float32Array(N * 4); this.soft = 0.5; this.grab = null; this.push = null; this.still = 0; this.speed = 99; this.asleep = false; this.plan();

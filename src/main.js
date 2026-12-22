@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'orbit';
-import { build } from './doll.js';
+import { load } from './unpack.js';
 import { Soft } from './soft.js';
 import { face, sole } from './stitch.js';
-import { MeshoptSimplifier } from 'simplifier';
 import { U, litMat, warpMat, depthMat, pickMat, furMat, wispMat, floorMat, mixMat, outMat } from './material.js';
 const Q = new URLSearchParams(location.search), $ = (s) => document.querySelector(s), still = Q.has('still');
 await new Promise((r) => setTimeout(r, 30));
@@ -11,26 +10,26 @@ const t0 = performance.now(), canvas = $('#c'), renderer = new THREE.WebGLRender
 if (!gl.getExtension('OES_texture_float_linear') || !gl.getExtension('EXT_color_buffer_float')) { $('#wait').textContent = '這台裝置的顯示卡不支援需要的功能'; throw new Error('float textures'); }
 renderer.autoClear = false; renderer.info.autoReset = false; renderer.setPixelRatio(1);
 // ── 模型資料：所有零件的頂點排進同一張貼圖 ──
-const { list, dist } = build(), tm = { shape: performance.now() - t0 }; let total = 0; for (const q of list) { q.base = total; total += q.mesh.p.length / 3; }
+const { list, body } = await load($('#doll').textContent), tm = { shape: performance.now() - t0 }; let total = 0; for (const q of list) { q.base = total; total += q.mesh.p.length / 3; }
 const W = 512, HH = Math.ceil(total / W), ftex = (a, w = W, h = HH) => { const t = new THREE.DataTexture(a, w, h, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
 const aP = new Float32Array(W * HH * 4), aN = new Float32Array(W * HH * 4), aNap = new Float32Array(W * HH * 4), nap0 = new Float32Array(W * HH * 4), owner = new Uint8Array(total);
 list.forEach((q, id) => { const { p, n, ao } = q.mesh; for (let i = 0; i < p.length / 3; i++) { const k = (q.base + i) * 4; owner[q.base + i] = id; for (let c = 0; c < 3; c++) { aP[k + c] = p[i * 3 + c]; aN[k + c] = n[i * 3 + c]; } aP[k + 3] = ao[i];
   // 預設順向：往下、略帶雜亂
   const [x, y, z] = [aP[k], aP[k + 1], aP[k + 2]], nx = aN[k], ny = aN[k + 1], nz = aN[k + 2], a = Math.sin(x * 1.9 + y * 1.1) + Math.sin(z * 2.3 - y * 1.7), v = [0.1 * a, -0.3 + 0.07 * Math.sin(y * 2.7 + z), 0.1 * Math.sin(x * 2.1 - z * 1.3)], d = v[0] * nx + v[1] * ny + v[2] * nz; nap0[k] = v[0] - nx * d; nap0[k + 1] = v[1] - ny * d; nap0[k + 2] = v[2] - nz * d; } });
 aNap.set(nap0); const tNap = ftex(aNap); U.uNap.value = tNap;
-const soft = new Soft(list, dist); tm.soft = performance.now() - t0; const warpRT = new THREE.WebGLRenderTarget(W, HH, { count: 2, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }), warp = warpMat(ftex(aP), ftex(aN), soft);
+const soft = new Soft(body); tm.soft = performance.now() - t0; const warpRT = new THREE.WebGLRenderTarget(W, HH, { count: 2, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }), warp = warpMat(ftex(aP), ftex(aN), soft);
 const D3 = new THREE.Data3DTexture(soft.tex, ...soft.n); D3.format = THREE.RGBAFormat; D3.type = THREE.FloatType; D3.minFilter = D3.magFilter = THREE.LinearFilter; D3.unpackAlignment = 1; warp.uniforms.uD.value = D3; U.uP.value = warpRT.textures[0]; U.uNrm.value = warpRT.textures[1];
 const litRT = new THREE.WebGLRenderTarget(W, HH, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false }), lit = litMat(); U.uLit.value = litRT.texture;
 const quadS = new THREE.Scene(), quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3))); quad.frustumCulled = false; quadS.add(quad); const flatCam = new THREE.Camera(), blit = (m, rt) => { quad.material = m; renderer.setRenderTarget(rt); renderer.render(quadS, flatCam); };
 // ── 場景 ──
 const scene = new THREE.Scene(), sShadow = new THREE.Scene(), sPick = new THREE.Scene(), decals = { face: face(), sole: sole() }, furs = [];
 const mesh = (g, m, s) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.matrixAutoUpdate = false; s.add(o); return o; };
-await MeshoptSimplifier.ready; let tris = 0;
+let tris = 0;
 list.forEach((q, id) => { const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(q.mesh.p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(q.mesh.n, 3)); g.setAttribute('seam', new THREE.BufferAttribute(q.mesh.seam, 2)); g.setAttribute('mark', new THREE.BufferAttribute(q.mesh.mark, 1)); g.setIndex(new THREE.BufferAttribute(q.mesh.ix, 1));
-  const { p, ix } = q.mesh, goal = Math.floor(ix.length * (q.seamType === 2 ? 0.3 : 0.2) / 3) * 3, err = 0.014 / MeshoptSimplifier.getScale(p, 3), low = q.mark ? MeshoptSimplifier.simplifyWithAttributes(ix, p, 3, q.mesh.mark, 1, [0.25], null, goal, err, [])[0] : MeshoptSimplifier.simplify(ix, p, 3, goal, err, [])[0]; tris += low.length / 3; const lg = new THREE.BufferGeometry(); lg.attributes = g.attributes; lg.setIndex(new THREE.BufferAttribute(low, 1));
+  const { low } = q.mesh; tris += low.length / 3; const lg = new THREE.BufferGeometry(); lg.attributes = g.attributes; lg.setIndex(new THREE.BufferAttribute(low, 1));
   const ig = new THREE.InstancedBufferGeometry(); ig.index = lg.index; ig.attributes = g.attributes; ig.instanceCount = q.fab.layers; const n = { value: q.fab.layers }; furs.push({ ig, n, q }); mesh(g, furMat(q, n, decals[q.decal], true), scene); if (q.fab.layers > 2) mesh(ig, furMat(q, n, decals[q.decal]), scene).renderOrder = 2; mesh(lg, depthMat(q.base, q.fab.len * 0.45), sShadow); mesh(g, pickMat(q.base, id + 1, q.fab.len * 0.6), sPick); });
 let wisps; { // 細毛
-  const N = 26000, g = new THREE.InstancedBufferGeometry(), P = [], I = [], A = new Float32Array(N * 4), B = new Float32Array(N * 4), c = new THREE.Color(), S = 5; for (let i = 0; i <= S; i++) P.push(-1, i / S, 0, 1, i / S, 0); for (let i = 0; i < S; i++) I.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+  const N = 20000, g = new THREE.InstancedBufferGeometry(), P = [], I = [], A = new Float32Array(N * 4), B = new Float32Array(N * 4), c = new THREE.Color(), S = 5; for (let i = 0; i <= S; i++) P.push(-1, i / S, 0, 1, i / S, 0); for (let i = 0; i < S; i++) I.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
   let s = 11; const R = () => (s = (s * 48271) % 2147483647) / 2147483647; for (let i = 0; i < N; i++) { let v; do v = Math.floor(R() * total); while (list[owner[v]].fab.len < 0.1 || (list[owner[v]].decal === 'face' && aN[v * 4 + 2] > -0.1)); A.set([v, R(), list[owner[v]].fab.len * (1.0 + 0.9 * R() ** 3), R() - 0.5], i * 4); c.set(list[owner[v]].color); B.set([c.r, c.g, c.b, 0.3 + R()], i * 4); }
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('iA', new THREE.InstancedBufferAttribute(A, 4)); g.setAttribute('iB', new THREE.InstancedBufferAttribute(B, 4)); g.setIndex(I); g.instanceCount = N; mesh(g, wispMat(), scene).renderOrder = 3; wisps = g; }
 mesh(new THREE.PlaneGeometry(700, 700).rotateX(-Math.PI / 2), floorMat(), scene).renderOrder = 1;
@@ -46,10 +45,10 @@ const shRT = new THREE.WebGLRenderTarget(2048, 2048); shRT.depthTexture = new TH
 const BALL = [[0, 13, 0, 4.9], [0, 5, -0.4, 2.7], [0, 1.6, 0, 2.6], [-3.05, 2.3, 5, 2.05], [3.05, 2.3, 5, 2.05], [-2.3, 2, 2.4, 1.6], [2.3, 2, 2.4, 1.6], [-6, 4.9, 0.8, 1.3], [6, 4.9, 0.8, 1.3], [0, 9, -3, 3], [-2.2, 1.6, -0.6, 1.8], [2.2, 1.6, -0.6, 1.8]];
 // ── 畫面緩衝 ──
 let rtA, rtS, rtH, rtM, w = 0, h = 0, scale = 0.8, forced = 0, acc = 0, hot = 0; const ACC = 80, mix = mixMat(), out = outMat();
-function resize() { const dpr = Math.min(devicePixelRatio, 2) * (forced || 1); renderer.setSize(innerWidth, innerHeight, true); w = Math.max(2, Math.round(innerWidth * dpr)); h = Math.max(2, Math.round(innerHeight * dpr)); canvas.width = w; canvas.height = h; renderer.setViewport(0, 0, w, h); canvas.style.width = '100%'; canvas.style.height = '100%'; for (const r of [rtA, rtS, rtH, rtM]) r?.dispose(); rtM = new THREE.WebGLRenderTarget(Math.round(w * scale), Math.round(h * scale), { type: THREE.HalfFloatType, samples: 4, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); rtS = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 }); const o = { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }; rtA = new THREE.WebGLRenderTarget(w, h, o); rtH = new THREE.WebGLRenderTarget(w, h, o); cam.aspect = innerWidth / innerHeight; cam.fov = cam.aspect < 0.8 ? 24 / Math.max(cam.aspect / 0.8, 0.45) : 24; cam.updateProjectionMatrix(); U.uPx.value.set(2 * Math.tan(cam.fov * Math.PI / 360) / h, 0); acc = 0; }
+function resize() { const dpr = Math.min(devicePixelRatio, 2) * (forced || 1); renderer.setSize(innerWidth, innerHeight, true); w = Math.max(2, Math.round(innerWidth * dpr)); h = Math.max(2, Math.round(innerHeight * dpr)); canvas.width = w; canvas.height = h; renderer.setViewport(0, 0, w, h); canvas.style.width = '100%'; canvas.style.height = '100%'; for (const r of [rtA, rtS, rtH, rtM]) r?.dispose(); rtM = new THREE.WebGLRenderTarget(Math.round(w * scale), Math.round(h * scale), { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, samples: 4, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); rtS = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 }); const o = { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }; rtA = new THREE.WebGLRenderTarget(w, h, o); rtH = new THREE.WebGLRenderTarget(w, h, o); cam.aspect = innerWidth / innerHeight; cam.fov = cam.aspect < 0.8 ? 24 / Math.max(cam.aspect / 0.8, 0.45) : 24; cam.updateProjectionMatrix(); U.uPx.value.set(2 * Math.tan(cam.fov * Math.PI / 360) / h, 0); acc = 0; }
 function dirty() { acc = 0; } let moved = true;
 // ── 指頭與梳毛 ──
-const finger = { p: new THREE.Vector3(), d: new THREE.Vector3(), v: new THREE.Vector3(), to: new THREE.Vector3(), r: 1.2 }; let mode = 'grab', drag = null, stiff = 0.5, layerK = 0.6;
+const finger = { p: new THREE.Vector3(), d: new THREE.Vector3(), v: new THREE.Vector3(), to: new THREE.Vector3(), r: 1.2 }; let mode = 'grab', drag = null, stiff = 0.5, layerK = 0.5;
 const pickRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), pb = new Float32Array(4), pc = cam.clone();
 function pick(x, y) { pc.copy(cam); pc.setViewOffset(innerWidth, innerHeight, x, y, 1, 1); renderer.setRenderTarget(pickRT); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(sPick, pc); renderer.readRenderTargetPixels(pickRT, 0, 0, 1, 1, pb); if (pb[3] < 0.5) return null; const P = [pb[0], pb[1], pb[2]], q = list[Math.round(pb[3]) - 1]; let best = 1e9, bi = 0; const a = q.mesh.p; for (let i = 0; i < a.length; i += 3) { const d = (a[i] - P[0]) ** 2 + (a[i + 1] - P[1]) ** 2 + (a[i + 2] - P[2]) ** 2; if (d < best) { best = d; bi = i; } } const n = new THREE.Vector3().fromArray(q.mesh.n, bi); return { P, n, q, W: soft.world(P) ?? new THREE.Vector3(...P) }; }
 const ray = new THREE.Raycaster(), plane = new THREE.Plane(), onPlane = (x, y, o = new THREE.Vector3()) => { ray.setFromCamera(new THREE.Vector2(x / innerWidth * 2 - 1, 1 - y / innerHeight * 2), cam); return ray.ray.intersectPlane(plane, o); };
@@ -91,7 +90,7 @@ function frame(t) {
   // 動作中太慢：先降毛層數，再降解析度（靜止畫面不受影響）
   if (fast && was && raw < 0.5) { fps = fps ? fps * 0.9 + 0.1 / raw : 1 / raw; if (raw > 0.036) slow++; else slow = Math.max(0, slow - 1); if (slow > 14) { slow = 0; if (layerK > 0.36) layerK -= 0.12; else if (scale > 0.65) { scale *= 0.86; resize(); } } } was = fast;
 }
-let calm = 0, was = false; function layers(fast) { for (const f of furs) { const n = Math.max(4, Math.round(f.q.fab.layers * (fast ? layerK : 1) * (0.75 + 0.25 * U.uLen.value))); f.n.value = n; f.ig.instanceCount = n - 1; } wisps.instanceCount = fast ? 8000 : 26000; }
+let calm = 0, was = false; function layers(fast) { for (const f of furs) { const n = Math.max(4, Math.round(f.q.fab.layers * (fast ? layerK : 1) * (0.75 + 0.25 * U.uLen.value))); f.n.value = n; f.ig.instanceCount = n - 1; } wisps.instanceCount = fast ? 6000 : 20000; }
 // ── 介面 ──
 let view = 'all'; const hint = () => $('#hint')?.classList.add('off');
 const VIEW = { all: [[5, 15, 62], [0, 9.6, 0]], face: [[2.5, 12.5, 29], [0, 11.6, 3]], eye: [[-1.5, 12.6, 15.5], [-2.3, 11.3, 4.2]], sole: [[-5, 5, 22], [-2.8, 2.6, 6]], cloth: [[3.5, 7.8, 19], [1.6, 6.1, 2.4]], back: [[-22, 18, -56], [0, 9.6, 0]] };
@@ -105,5 +104,5 @@ $('#hide').addEventListener('click', () => { const o = document.body.classList.t
 // ── 開始 ──
 forced = +Q.get('scale') || 0; setLook(Q.get('light') ?? 'soft'); resize(); go(Q.get('view') ?? 'all', true); for (let i = 0; i < 90; i++) soft.step(1 / 60); moved = true;
 tm.scene = performance.now() - t0; await renderer.compileAsync(scene, cam); tm.shader = performance.now() - t0; draw(); $('#wait').remove(); window.info = { parts: list.length, tris, verts: total, ms: Math.round(performance.now() - t0), nodes: soft.count, links: soft.cl.length, tm, skin: soft.sk.length };
-Object.assign(window, { soft, act, U, orbit, cam, finger, THREE, shoot(n = 24, fast) { orbit.update(); cam.updateMatrixWorld(); acc = 0; for (let i = 0; i < n; i++) draw(fast); gl.finish(); }, sim(n, f) { for (let i = 0; i < n; i++) { f?.(i); dragTick(); physics(1 / 60); } }, go, down, move, up, setMode: (m) => (mode = m), setLook, touch: () => (moved = true), stat: () => ({ fps: Math.round(fps), scale, layerK, acc, asleep: soft.asleep, speed: soft.speed, w, h }) });
+Object.assign(window, { scene, sShadow, renderer, soft, act, U, orbit, cam, finger, THREE, shoot(n = 24, fast) { orbit.update(); cam.updateMatrixWorld(); acc = 0; for (let i = 0; i < n; i++) draw(fast); gl.finish(); }, sim(n, f) { for (let i = 0; i < n; i++) { f?.(i); dragTick(); physics(1 / 60); } }, go, down, move, up, setMode: (m) => (mode = m), setLook, touch: () => (moved = true), stat: () => ({ fps: Math.round(fps), scale, layerK, acc, asleep: soft.asleep, speed: soft.speed, w, h }) });
 if (!still) requestAnimationFrame(frame); window.ready = true;
