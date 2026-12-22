@@ -39,8 +39,8 @@ const LU = ['uL', 'uKey', 'uFill', 'uFillD', 'uRim', 'uRimD', 'uSky', 'uGnd', 'u
 export const litMat = () => mat({ depthTest: false, depthWrite: false, uniforms: share(LU), vertexShader: 'in vec3 position;void main(){gl_Position=vec4(position.xy,0.,1.);}', fragmentShader: LIGHT.replace('float a=ign(gl_FragCoord.xy)*6.2831', 'float a=uSeed*2.39996') + 'uniform sampler2D uP,uNrm;out vec4 o;void main(){ivec2 k=ivec2(gl_FragCoord.xy);vec3 n=texelFetch(uNrm,k,0).xyz;o=vec4(dot(n,uL)>-.4?shadow(texelFetch(uP,k,0).xyz,n,28,.16):0.);}' });
 /** 絨毛：由外往內一層層畫，每層只留下還活著的纖維截面；最裡層是布底、車縫、刺繡 */
 export function furMat(q, layers, decal, base) {
-  const f = q.fab; return mat({ alphaToCoverage: !base, uniforms: { ...share(LU), uBase: { value: q.base }, uN: layers, uFur: { value: new THREE.Vector4(f.len, f.dens, f.sheen, 0) }, uCol: { value: new THREE.Color(q.color) }, uThr: { value: new THREE.Color(q.thread ?? '#fff') }, uKind: { value: new THREE.Vector2(q.seamType ?? 0, q.weave ?? f.weave) }, uDec: { value: decal ? decal.rect : new THREE.Vector4() }, uDC: { value: decal?.c ?? null }, uDD: { value: decal?.d ?? null } }, defines: { ...(decal && { DECAL: 1 }), ...(base && { BASE: 1 }) },
-    vertexShader: VTX + `in vec3 position;in vec3 normal;in vec2 seam;uniform float uN,uLen;uniform vec4 uFur;out vec3 vR,vN,vRN,vW,vNap;out vec2 vS;out float vH,vAO,vAr,vSh;
+  const f = q.fab; return mat({ alphaToCoverage: !base, uniforms: { ...share(LU), uBase: { value: q.base }, uN: layers, uFur: { value: new THREE.Vector4(f.len, f.dens, f.sheen, 0) }, uCol: { value: new THREE.Color(q.color) }, uThr: { value: new THREE.Color(q.thread ?? '#fff') }, uCol2: { value: new THREE.Color(q.color2 ?? q.color) }, uKind: { value: new THREE.Vector2(q.seamType ?? 0, q.weave ?? f.weave) }, uDec: { value: decal ? decal.rect : new THREE.Vector4() }, uDC: { value: decal?.c ?? null }, uDD: { value: decal?.d ?? null } }, defines: { ...(decal && { DECAL: 1 }), ...(base && { BASE: 1 }) },
+    vertexShader: VTX + `in vec3 position;in vec3 normal;in vec2 seam;in float mark;uniform float uN,uLen;uniform vec4 uFur;out vec3 vR,vN,vRN,vW,vNap;out vec2 vS;out float vM;out float vH,vAO,vAr,vSh;
 void main(){ivec2 k=vid(gl_VertexID);vec4 P=texelFetch(uP,k,0),N=texelFetch(uNrm,k,0);vec3 nap=texelFetch(uNap,k,0).xyz;
 #ifdef BASE
 float h=0.;
@@ -49,11 +49,11 @@ float h=(uN-1.-float(gl_InstanceID))/(uN-1.);
 #endif
 vSh=texelFetch(uLit,k,0).r;
 vNap=uRot*nap;vNap-=N.xyz*dot(vNap,N.xyz);float l=min(length(vNap),.92),len=uFur.x*uLen;vec3 p=P.xyz+(N.xyz*h*sqrt(1.-l*l*h)+vNap*h*h*1.15)*len;
-vR=position;vRN=normal;vN=N.xyz;vS=seam;vH=h;vAO=P.w;vAr=N.w;vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
-    fragmentShader: LIGHT + `in vec3 vR,vN,vRN,vW,vNap;in vec2 vS;in float vH,vAO,vAr,vSh;uniform float uN,uLen;uniform vec4 uFur,uDec;uniform vec3 uCol,uThr;uniform vec2 uKind;uniform sampler2D uDC,uDD;uniform mat3 uRot;out vec4 o;
+vR=position;vRN=normal;vN=N.xyz;vS=seam;vM=mark;vH=h;vAO=P.w;vAr=N.w;vW=p;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+    fragmentShader: LIGHT + `in vec3 vR,vN,vRN,vW,vNap;in vec2 vS;in float vM;in float vH,vAO,vAr,vSh;uniform float uN,uLen;uniform vec4 uFur,uDec;uniform vec3 uCol,uCol2,uThr;uniform vec2 uKind;uniform sampler2D uDC,uDD;uniform mat3 uRot;out vec4 o;
 vec3 bump(vec3 n,float h){vec3 a=dFdx(vW),b=dFdy(vW),r1=cross(b,n),r2=cross(n,a);float d=dot(a,r1);vec3 g=sign(d)*(dFdx(h)*r1+dFdy(h)*r2);return normalize(abs(d)*n-g);}
 void main(){vec3 N=normalize(vN),V=normalize(uEye-vW),rn=normalize(vRN);if(!gl_FrontFacing&&vH>0.)discard;
-float d=vS.x,groove=uKind.x>0.?exp(-d*d/.0064):0.,top=0.;vec3 col=uCol;float al=1.,fur=1.;
+float d=vS.x,groove=uKind.x>0.?exp(-d*d/.0064):0.,top=0.,mw=fwidth(vM)*.7+.012;vec3 col=mix(uCol2,uCol,smoothstep(-mw,mw,vM));float al=1.,fur=1.;
 if(uKind.x>1.5){groove=0.;float s=fract(vS.y/.3);top=smoothstep(.055,.035,abs(d))*smoothstep(.0,.05,s)*smoothstep(.72,.66,s);fur=1.-smoothstep(.09,.04,abs(d));}
 vec4 em=vec4(0);vec2 uv=vec2(0);
 #ifdef DECAL
